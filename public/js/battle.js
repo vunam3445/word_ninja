@@ -801,15 +801,26 @@
     lose() {
       if (!this.active || this.state === "lost") return;
       this.state = "lost";
-      if (this.serverAuthoritative) S.serverCombatRetreat({ fightId: this.fightId }).catch(() => {});
       if (G.scene && G.scene.clearAdds) G.scene.clearAdds();
       this.adds = 0; this.addCfg = null;
       UI.hideLearn();
       G.scene.playerDie();
-      this.m.hp = this.m.maxHp;
       this.m.charging = false;
       G.runEnd("died");
       UI.deathVeil(this.m);
+    },
+    reviveHere() {
+      if (!this.active || this.state !== "lost") return;
+      this.state = "between";
+      this._serverBusy = false;
+      this.serverQuestion = false;
+      this.armed = null;
+      this.armedVisualFx = null;
+      this.armedVisualId = null;
+      this.m.state = "battle";
+      this.m.charging = false;
+      this.renderSide();
+      setTimeout(() => { if (this.active) this.next(); }, 220);
     },
 
     end(result) {

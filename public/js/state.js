@@ -396,7 +396,7 @@
     emitAfter(before, [{ ok: true, result: {} }]);
     return got;
   };
-  S.reviveOp = function () { return S.op("revive", {}); };
+  S.reviveOp = function (mode = "village") { return S.op("revive", { mode: mode === "spot" ? "spot" : "village" }); };
 
   // ---------------- quest helpers ----------------
   S.questDef = (id) => CORE.questDef(id);

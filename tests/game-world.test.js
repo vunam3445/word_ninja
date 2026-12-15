@@ -250,3 +250,69 @@ test('EXP curve is paced slower and monsters/bosses strike faster and harder', a
   assert.equal(ans.periodicHits, 2);
   assert.ok(ans.periodicDamage >= 30, `expected strong periodic damage, got ${ans.periodicDamage}`);
 });
+
+test('revive supports village (no loss, return to village) and spot (5% gold, full HP/MP, preserve monster HP)', async () => {
+  if (!gameAct) gameAct = (await import('../server/game-world.mjs')).act;
+  const w = makeWorld();
+  w.vocab = [{ id: 'test_cat_revive', w: 'cat', word_key: 'cat', vi: 'mèo', lv: 'A1', t: 'animals', pos: 'noun', ready: true, isCommon: true, alt: [] }];
+
+  // 1. Test village revival: 0 gold lost, moved to village, full HP/MP
+  const s1 = CORE.newState(w.now);
+  s1.map = 'farm1'; s1.x = 640; s1.gold = 1000; s1.hp = 0; s1.mp = 0;
+  gameAct(w, { cmd: 'import', data: s1, words: {} });
+  const revVillage = gameAct(w, { cmd: 'sync', bid: 'rev-village-1', ops: [{ op: 'revive', a: { mode: 'village' } }] });
+  assert.equal(revVillage.results[0].ok, true);
+  assert.equal(revVillage.results[0].result.lost, 0);
+  assert.equal(revVillage.state.gold, 1000);
+  assert.equal(revVillage.state.map, 'village');
+  assert.equal(revVillage.state.x, 320);
+  assert.equal(revVillage.state.hp, CORE.stats(revVillage.state).hp);
+  assert.equal(revVillage.state.mp, CORE.stats(revVillage.state).mp);
+
+  // 2. Test spot revival in server-authoritative combat: 5% gold lost, full HP/MP, monster keeps remaining HP
+  const w2 = makeWorld();
+  w2.vocab = w.vocab;
+  const s2 = CORE.newState(w2.now);
+  s2.map = 'farm1'; s2.x = 700; s2.gold = 1000;
+  gameAct(w2, { cmd: 'import', data: s2, words: {} });
+  const q1 = gameAct(w2, { cmd: 'vocabQuestion', monsterId: 'radish', fightId: 'spot-revive-fight', spawnId: 'farm1:0:radish' });
+  assert.equal(q1.ok, true);
+  const combatBefore = w2.get('combat:test-account-1');
+  combatBefore.hp = 12;
+  combatBefore.maxHp = 60;
+  w2.put('combat:test-account-1', combatBefore);
+
+  // Simulate player dying on wrong answer
+  const coreRec = w2.get('core:test-account-1');
+  coreRec.data.hp = 1;
+  w2.put('core:test-account-1', coreRec);
+  w2.now += 1000;
+  const failAns = gameAct(w2, { cmd: 'vocabAnswer', monsterId: 'radish', fightId: 'spot-revive-fight', questionToken: q1.question.questionToken, answerText: 'wrong', timeout: true });
+  assert.equal(failAns.ok, true);
+  assert.equal(failAns.playerDefeated, true);
+  assert.equal(failAns.enemyHp, 12);
+
+  // Player chooses spot revival
+  const revSpot = gameAct(w2, { cmd: 'sync', bid: 'rev-spot-1', ops: [{ op: 'revive', a: { mode: 'spot' } }] });
+  assert.equal(revSpot.results[0].ok, true);
+  assert.equal(revSpot.results[0].result.lost, 50);
+  assert.equal(revSpot.state.gold, 950);
+  assert.equal(revSpot.state.map, 'farm1');
+  assert.equal(revSpot.state.hp, CORE.stats(revSpot.state).hp);
+  assert.equal(revSpot.state.mp, CORE.stats(revSpot.state).mp);
+
+  // Next question in the same fight preserves monster's remaining HP (12)
+  const q2 = gameAct(w2, { cmd: 'vocabQuestion', monsterId: 'radish', fightId: 'spot-revive-fight', spawnId: 'farm1:0:radish' });
+  assert.equal(q2.ok, true);
+  assert.equal(q2.enemyHp, 12);
+  assert.equal(q2.enemyMaxHp, 60);
+
+  // Verify UI/client wiring for both revival modes
+  const { readFileSync } = require('node:fs');
+  const path = require('node:path');
+  const panelsSrc = readFileSync(path.join(__dirname, '..', 'public', 'js', 'panels.js'), 'utf8');
+  const battleSrc = readFileSync(path.join(__dirname, '..', 'public', 'js', 'battle.js'), 'utf8');
+  assert.match(panelsSrc, /#revVillage/);
+  assert.match(panelsSrc, /#revSpot/);
+  assert.match(battleSrc, /reviveHere\s*\(/);
+});

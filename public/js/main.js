@@ -170,18 +170,37 @@
     if (!G.running) return; G.running = false;
     mb()?.run?.end?.({ reason, seconds: Math.round((performance.now() - G.runT) / 1000), level: S.d.level, kills: S.d.stats.kills - G.runKills, words: S.d.stats.correct - G.runWords });
   };
-  G.revive = async function () {
-    if (BATTLE.active) BATTLE.end("died");
-    const mapId = G.scene.mapId;
-    const campX = G.scene.respawnX ? G.scene.respawnX() : 200;
-    const r = await S.reviveOp();
-    const lost = r && r.ok && r.result ? r.result.lost : 0;
+  G.revive = async function (mode = "village") {
+    const isSpot = mode === "spot";
+    const r = await S.reviveOp(isSpot ? "spot" : "village");
+    if (!r || !r.ok) {
+      UI.toast("Chưa hồi sinh được. Kiểm tra kết nối.", "warn");
+      const vBtn = $("#revVillage"), sBtn = $("#revSpot");
+      if (vBtn) vBtn.disabled = false;
+      if (sBtn) sBtn.disabled = false;
+      return;
+    }
+    const lost = r.result ? Number(r.result.lost || 0) : 0;
     document.body.classList.remove("dead");
     PANELS.closeOver();
     G.scene.revive();
     S.emit("change"); S.save(true);
     G.runStart();                 // a new run starts when the ninja is on their feet again
-    if (lost) setTimeout(() => UI.toast(`Bạn tỉnh dậy ở ${GD.MAPS[mapId].name}. Mất ${lost} vàng.`, "warn"), 500);
+    if (isSpot) {
+      if (BATTLE.active && BATTLE.state === "lost") {
+        if (BATTLE.m && BATTLE.m.hp > 0) BATTLE.reviveHere();
+        else BATTLE.end("won");
+      }
+      setTimeout(() => UI.toast(lost ? `Hồi sinh tại chỗ! Đầy HP/MP, mất ${lost} vàng.` : "Hồi sinh tại chỗ! Đầy HP/MP.", "good"), 350);
+      return;
+    }
+    if (BATTLE.active) {
+      if (BATTLE.serverAuthoritative) S.serverCombatRetreat({ fightId: BATTLE.fightId }).catch(() => {});
+      BATTLE.end("died");
+    }
+    if (G.scene.mapId !== "village") G.travel("village", 320);
+    else if (G.scene.pz) { G.scene.pz.x = 320; G.scene.pz.body?.setVelocity(0, 0); }
+    setTimeout(() => UI.toast("Đã hồi sinh tại Làng Mộc Bản. Không mất vàng hay vật phẩm.", "good"), 500);
   };
 
   // ---------------- input ----------------

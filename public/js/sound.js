@@ -54,20 +54,43 @@
   // independent from SND so players can keep music/SFX while muting word speech.
   const PRONUNCIATION_KEY = "wn_auto_pronounce";
   const PRONUNCIATION_ACCENT_KEY = "wn_pronounce_accent";
+  const isAppRuntime = () => {
+    try {
+      if (window.WNAndroidTTS || window.Capacitor) return true;
+      if (typeof navigator !== "undefined" && /Electron/i.test(navigator.userAgent || "")) return true;
+    } catch (e) {}
+    return false;
+  };
   const WNPronunciation = {
     enabled: false,
     accent: "en-US",
+    _speakTimer: null,
+    _activeUtterance: null,
     init() {
-      try { this.enabled = localStorage.getItem(PRONUNCIATION_KEY) === "1"; } catch (e) { this.enabled = false; }
+      const defaultOn = isAppRuntime();
+      try {
+        const saved = localStorage.getItem(PRONUNCIATION_KEY);
+        this.enabled = saved === null ? defaultOn : saved === "1";
+      } catch (e) { this.enabled = defaultOn; }
       try {
         const savedAccent = localStorage.getItem(PRONUNCIATION_ACCENT_KEY);
         this.accent = savedAccent === "en-GB" ? "en-GB" : "en-US";
       } catch (e) { this.accent = "en-US"; }
+      if ("speechSynthesis" in window && typeof window.speechSynthesis.getVoices === "function") {
+        try { window.speechSynthesis.getVoices(); } catch (e) {}
+      }
     },
     set(value) {
       this.enabled = !!value;
       try { localStorage.setItem(PRONUNCIATION_KEY, this.enabled ? "1" : "0"); } catch (e) {}
-      if (!this.enabled && "speechSynthesis" in window) window.speechSynthesis.cancel();
+      if (!this.enabled) {
+        if (this._speakTimer) { clearTimeout(this._speakTimer); this._speakTimer = null; }
+        this._activeUtterance = null;
+        if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+        if (window.WNAndroidTTS && typeof window.WNAndroidTTS.stop === "function") {
+          try { window.WNAndroidTTS.stop(); } catch (e) {}
+        }
+      }
       return this.enabled;
     },
     setAccent(accent) {
@@ -76,20 +99,42 @@
       return this.accent;
     },
     _utter(text) {
-      if (!text || !("speechSynthesis" in window) || !("SpeechSynthesisUtterance" in window)) return false;
-      if (!/[a-z]/i.test(text)) return false;
+      if (!text || !/[a-z]/i.test(text)) return false;
+      const lang = this.accent === "en-GB" ? "en-GB" : "en-US";
+      if (window.WNAndroidTTS && typeof window.WNAndroidTTS.speak === "function") {
+        try {
+          window.WNAndroidTTS.speak(text, lang, 0.88);
+          return true;
+        } catch (e) {}
+      }
+      if (!("speechSynthesis" in window) || !("SpeechSynthesisUtterance" in window)) return false;
       try {
-        window.speechSynthesis.cancel();
-        const utterance = new SpeechSynthesisUtterance(text);
-        const lang = this.accent === "en-GB" ? "en-GB" : "en-US";
-        utterance.lang = lang;
-        utterance.rate = 0.88;
-        utterance.pitch = 1;
-        const voices = window.speechSynthesis.getVoices();
-        const exact = new RegExp("^" + lang + "$", "i");
-        const voice = voices.find(v => exact.test(v.lang)) || voices.find(v => /^en(-|_)/i.test(v.lang));
-        if (voice) utterance.voice = voice;
-        window.speechSynthesis.speak(utterance);
+        const synth = window.speechSynthesis;
+        if (this._speakTimer) { clearTimeout(this._speakTimer); this._speakTimer = null; }
+        const needsCancel = !!(synth.speaking || synth.pending);
+        if (needsCancel) synth.cancel();
+        const runSpeak = () => {
+          this._speakTimer = null;
+          try {
+            if (synth.paused) synth.resume();
+            const utterance = new SpeechSynthesisUtterance(text);
+            utterance.lang = lang;
+            utterance.rate = 0.88;
+            utterance.pitch = 1;
+            const voices = synth.getVoices();
+            const exact = new RegExp("^" + lang + "$", "i");
+            const voice = voices.find(v => exact.test(v.lang)) || voices.find(v => /^en(-|_)/i.test(v.lang));
+            if (voice) utterance.voice = voice;
+            // Hold reference until finished so Chromium/Electron does not GC the utterance early.
+            this._activeUtterance = utterance;
+            utterance.onend = () => { if (this._activeUtterance === utterance) this._activeUtterance = null; };
+            utterance.onerror = () => { if (this._activeUtterance === utterance) this._activeUtterance = null; };
+            synth.speak(utterance);
+          } catch (e) {}
+        };
+        // Chromium/Electron drops consecutive utterances if speak() runs synchronously after cancel().
+        if (needsCancel) this._speakTimer = setTimeout(runSpeak, 45);
+        else runSpeak();
         return true;
       } catch (e) { return false; }
     },

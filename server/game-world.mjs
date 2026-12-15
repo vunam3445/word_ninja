@@ -1265,11 +1265,22 @@ import { createQuestionDisplayHints } from './vocabulary-question-display.mjs';
       return { id: e.id, mem, before, after: mem.box, correct: !!a.ok, quests };
     },
     practice(s, a) { s.stats.practice = (s.stats.practice || 0) + 1; return {}; },
-    revive(s) {
+    revive(s, a) {
       const st = CORE.stats(s);
-      const lost = Math.floor(s.gold * 0.1);
-      s.gold -= lost; s.hp = Math.ceil(st.hp * 0.6); s.mp = Math.ceil(st.mp * 0.6);
-      return { lost, hp: s.hp, mp: s.mp };
+      const mode = a && a.mode === "spot" ? "spot" : "village";
+      if (mode === "spot") {
+        const lost = Math.floor(s.gold * 0.05);
+        s.gold -= lost;
+        s.hp = st.hp;
+        s.mp = st.mp;
+        return { mode, lost, hp: s.hp, mp: s.mp };
+      }
+      s.hp = st.hp;
+      s.mp = st.mp;
+      s.map = "village";
+      s.x = 320;
+      s.pos = { map: "village", x: 320 };
+      return { mode: "village", lost: 0, hp: s.hp, mp: s.mp, map: "village", x: 320 };
     },
     reset(s, a, env) { const fresh = CORE.newState(now(env)); fresh.created = s.created; for (const k in fresh) s[k] = fresh[k]; return { reset: true }; },
   };
@@ -1511,6 +1522,25 @@ function doSync(world, input) {
   let wordsTouched = false;
   for (let i = 0; i < ops.length; i++) {
     const op = ops[i], r = results[i];
+    if (op && op.op === "revive" && r && r.ok) {
+      const combat = world.get("combat:" + world.who.id);
+      if (combat) {
+        if (r.result && r.result.mode === "spot") {
+          if (combat.monsterId && Number(combat.hp || 0) > 0 && !combat.rewarded) {
+            combat.active = true;
+            combat.question = null;
+            combat.armedSkill = null;
+            world.put("combat:" + world.who.id, combat);
+          }
+        } else if (combat.active) {
+          combat.active = false;
+          combat.question = null;
+          combat.armedSkill = null;
+          combat.effects = {};
+          world.put("combat:" + world.who.id, combat);
+        }
+      }
+    }
     if (!op || op.op !== "answer" || !r || !r.ok) continue;
     const id = String((op.a && op.a.id) || "").slice(0, 40);
     if (!id) continue;

@@ -860,9 +860,15 @@
 
   P.death = function (m) {
     veil.hidden = false; veil.onclick = null;
-    showOver(`<div class="veilmsg"><h2>Bạn đã gục ngã</h2><p>${esc(m.def.name)} đã thắng trận này. Đừng nản: từ nào bạn trả lời sai đã được ghi vào Sổ tay để ôn lại. Hồi sinh ở làng sẽ mất 10% số vàng đang có.</p><button class="btn big" id="revGo">Hồi sinh ở làng</button></div>`, "#revGo");
+    const spotCost = Math.floor(Number(S.d.gold || 0) * 0.05);
+    const canSpot = m && Number(m.hp || 0) > 0;
+    const spotNote = canSpot
+      ? `Hồi sinh tại chỗ sẽ hồi đầy HP/MP, quái giữ nguyên máu (${Math.ceil(m.hp)}/${m.maxHp}) và mất 5% vàng (${spotCost} vàng).`
+      : `Hồi sinh tại chỗ sẽ hồi đầy HP/MP và mất 5% vàng (${spotCost} vàng).`;
+    showOver(`<div class="veilmsg"><h2>Bạn đã gục ngã</h2><p>${esc(m.def.name)} đã thắng trận này. Đừng nản: từ nào bạn trả lời sai đã được ghi vào Sổ tay để ôn lại.</p><p>Hồi sinh tại làng sẽ không mất gì. ${spotNote}</p><div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:14px"><button class="btn big" id="revVillage">Hồi sinh tại làng (miễn phí)</button><button class="btn big" id="revSpot">Hồi sinh tại chỗ (-${spotCost} vàng)</button></div></div>`, "#revVillage");
     veil.hidden = false;
-    $("#revGo").onclick = () => G.revive();
+    $("#revVillage").onclick = () => { $("#revVillage").disabled = true; $("#revSpot").disabled = true; G.revive("village"); };
+    $("#revSpot").onclick = () => { $("#revVillage").disabled = true; $("#revSpot").disabled = true; G.revive("spot"); };
   };
 
   window.PANELS = P;
