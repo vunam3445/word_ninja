@@ -1,0 +1,64 @@
+name: Build Word Ninja Windows EXE
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    paths:
+      - 'public/**'
+      - 'electron/**'
+      - 'data/anki/**'
+      - 'scripts/import-anki.js'
+      - 'scripts/prepare-android.mjs'
+      - 'scripts/download-dictionary.mjs'
+      - 'package.json'
+      - '.github/workflows/windows-exe.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build-exe:
+    name: Build Windows Portable EXE
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Node dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Install Electron builder tools
+        run: npm install --no-save electron@^34 electron-builder@^25
+
+      - name: Download full offline dictionary and attribution
+        run: npm run android:dictionary
+
+      - name: Build bundled Anki vocabulary
+        run: npm run import:anki
+
+      - name: Check JavaScript syntax
+        run: npm run check
+
+      - name: Run tests
+        run: npm test
+
+      - name: Prepare offline web assets
+        run: npm run desktop:prepare
+
+      - name: Build portable Windows EXE
+        run: npx electron-builder --win portable
+
+      - name: Upload EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: word-ninja-windows-portable-exe
+          path: dist-exe/Word-Ninja-Portable.exe
+          if-no-files-found: error
+          retention-days: 14

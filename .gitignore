@@ -1,0 +1,12 @@
+node_modules/
+.env
+data/
+reports/vocabulary-audit-*.csv
+reports/vocabulary-audit-*.json
+*.dump
+*.log
+.DS_Store
+
+www/
+dist-exe/
+dist/

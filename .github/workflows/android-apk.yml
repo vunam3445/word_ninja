@@ -1,0 +1,85 @@
+name: Build Word Ninja Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    paths:
+      - 'public/**'
+      - 'data/anki/**'
+      - 'scripts/import-anki.js'
+      - 'scripts/prepare-android.mjs'
+      - 'scripts/configure-android.mjs'
+      - 'scripts/download-dictionary.mjs'
+      - 'package.json'
+      - 'capacitor.config.json'
+      - '.github/workflows/android-apk.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build-apk:
+    name: Build debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+
+      - name: Install Node dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Download full offline dictionary and attribution
+        run: npm run android:dictionary
+
+      - name: Build bundled Anki vocabulary
+        run: npm run import:anki
+
+      - name: Check JavaScript syntax
+        run: npm run check
+
+      - name: Run tests
+        run: npm test
+
+      - name: Prepare offline web assets
+        run: npm run android:prepare
+
+      - name: Install Capacitor
+        run: npm install --no-save @capacitor/core@^7 @capacitor/cli@^7 @capacitor/android@^7
+
+      - name: Generate Android project
+        run: npx cap add android
+
+      - name: Lock app orientation to landscape
+        run: npm run android:configure
+
+      - name: Sync Capacitor project
+        run: npx cap sync android
+
+      - name: Build APK
+        run: cd android && chmod +x gradlew && ./gradlew --no-daemon assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: word-ninja-android-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14

@@ -1,0 +1,50 @@
+{
+  "name": "word-ninja-fullstack",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Word Ninja 2D English-learning RPG - frontend and PostgreSQL backend",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "check": "node scripts/check.js",
+    "test": "node --test",
+    "android:dictionary": "node scripts/download-dictionary.mjs",
+    "android:prepare": "node scripts/prepare-android.mjs",
+    "android:configure": "node scripts/configure-android.mjs",
+    "import:anki": "node scripts/import-anki.js",
+    "import:anki:db": "node scripts/import-anki.js --db",
+    "desktop:prepare": "node scripts/prepare-android.mjs",
+    "desktop:build": "npm run desktop:prepare && electron-builder --win portable"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "dependencies": {
+    "pg": "^8.16.3",
+    "phaser": "3.90.0",
+    "sql.js": "1.13.0"
+  },
+  "build": {
+    "appId": "com.wordninja.game",
+    "productName": "Word Ninja",
+    "extraMetadata": {
+      "main": "electron/main.js"
+    },
+    "directories": {
+      "output": "dist-exe"
+    },
+    "files": [
+      "electron/**/*",
+      "www/**/*"
+    ],
+    "win": {
+      "target": [
+        "portable"
+      ]
+    },
+    "portable": {
+      "artifactName": "Word-Ninja-Portable.exe"
+    }
+  }
+}
