@@ -6,6 +6,9 @@ reports/vocabulary-audit-*.json
 *.dump
 *.log
 .DS_Store
+www/
+dist-exe/
+dist/
 
 www/
 dist-exe/

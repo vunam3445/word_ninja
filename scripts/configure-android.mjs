@@ -60,18 +60,22 @@ const mainActivityJava = `package ${pkg};
 
 import android.os.Bundle;
 import android.speech.tts.TextToSpeech;
+import android.speech.tts.Voice;
 import android.webkit.JavascriptInterface;
 import com.getcapacitor.BridgeActivity;
 import java.util.Locale;
+import java.util.Set;
 
 public class MainActivity extends BridgeActivity implements TextToSpeech.OnInitListener {
+    private final Object ttsLock = new Object();
     private TextToSpeech tts;
     private boolean ttsReady = false;
     private String activeLang = "";
+    private float activeRate = 0f;
     private long utterSeq = 0;
     private String pendingText = null;
     private String pendingLang = "en-US";
-    private float pendingRate = 0.88f;
+    private float pendingRate = 1.0f;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -82,42 +86,83 @@ public class MainActivity extends BridgeActivity implements TextToSpeech.OnInitL
         }
     }
 
-    @Override
-    public void onInit(int status) {
-        if (status == TextToSpeech.SUCCESS) {
-            ttsReady = true;
-            if (pendingText != null) {
-                String text = pendingText;
-                String lang = pendingLang;
-                float rate = pendingRate;
-                pendingText = null;
-                speakInternal(text, lang, rate);
+    private void selectOfflineVoiceLocked(Locale locale) {
+        if (tts == null) return;
+        try {
+            Set<Voice> voices = tts.getVoices();
+            if (voices == null || voices.isEmpty()) return;
+            Voice best = null;
+            for (Voice v : voices) {
+                if (v == null || v.getLocale() == null) continue;
+                if (!locale.getLanguage().equalsIgnoreCase(v.getLocale().getLanguage())) continue;
+                boolean exactCountry = locale.getCountry().equalsIgnoreCase(v.getLocale().getCountry());
+                boolean offline = !v.isNetworkConnectionRequired();
+                if (offline && exactCountry) {
+                    best = v;
+                    break;
+                }
+                if (offline && best == null) best = v;
             }
-        }
+            if (best != null) tts.setVoice(best);
+        } catch (Exception ignored) {}
     }
 
-    private void speakInternal(String text, String lang, float rate) {
-        if (tts == null || !ttsReady || text == null || text.trim().isEmpty()) return;
+    private void ensureLangAndRateLocked(String lang, float rate) {
+        if (tts == null) return;
         String targetLang = "en-GB".equalsIgnoreCase(lang) ? "en-GB" : "en-US";
         if (!targetLang.equals(activeLang)) {
             Locale locale = "en-GB".equals(targetLang) ? Locale.UK : Locale.US;
             int res = tts.setLanguage(locale);
             if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
                 tts.setLanguage(Locale.ENGLISH);
+            } else {
+                selectOfflineVoiceLocked(locale);
             }
             activeLang = targetLang;
         }
-        tts.setSpeechRate(rate > 0f ? rate : 0.88f);
+        float targetRate = rate > 0f ? rate : 1.05f;
+        if (Math.abs(targetRate - activeRate) > 0.01f) {
+            tts.setSpeechRate(targetRate);
+            activeRate = targetRate;
+        }
+    }
+
+    @Override
+    public void onInit(int status) {
+        if (status == TextToSpeech.SUCCESS) {
+            synchronized (ttsLock) {
+                ttsReady = true;
+                ensureLangAndRateLocked(pendingLang, pendingRate);
+                if (pendingText != null) {
+                    String text = pendingText;
+                    String lang = pendingLang;
+                    float rate = pendingRate;
+                    pendingText = null;
+                    speakInternalLocked(text, lang, rate);
+                } else {
+                    try {
+                        tts.playSilentUtterance(1, TextToSpeech.QUEUE_ADD, "wn_warmup");
+                    } catch (Exception ignored) {}
+                }
+            }
+        }
+    }
+
+    private void speakInternalLocked(String text, String lang, float rate) {
+        if (tts == null || !ttsReady || text == null || text.trim().isEmpty()) return;
+        ensureLangAndRateLocked(lang, rate);
         tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "wn_word_" + (++utterSeq));
     }
 
     @Override
     public void onDestroy() {
-        if (tts != null) {
-            tts.stop();
-            tts.shutdown();
-            tts = null;
-            ttsReady = false;
+        synchronized (ttsLock) {
+            if (tts != null) {
+                tts.stop();
+                tts.shutdown();
+                tts = null;
+                ttsReady = false;
+            }
         }
         super.onDestroy();
     }
@@ -125,25 +170,25 @@ public class MainActivity extends BridgeActivity implements TextToSpeech.OnInitL
     public class WordNinjaTtsBridge {
         @JavascriptInterface
         public void speak(String text, String lang, float rate) {
-            runOnUiThread(() -> {
+            synchronized (ttsLock) {
                 if (!ttsReady) {
                     pendingText = text;
                     pendingLang = lang != null ? lang : "en-US";
-                    pendingRate = rate > 0f ? rate : 0.88f;
+                    pendingRate = rate > 0f ? rate : 1.0f;
                     return;
                 }
-                speakInternal(text, lang, rate);
-            });
+                speakInternalLocked(text, lang, rate);
+            }
         }
 
         @JavascriptInterface
         public void stop() {
-            runOnUiThread(() -> {
+            synchronized (ttsLock) {
                 pendingText = null;
                 if (tts != null) {
                     tts.stop();
                 }
-            });
+            }
         }
     }
 }

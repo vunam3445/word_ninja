@@ -103,7 +103,7 @@
       const lang = this.accent === "en-GB" ? "en-GB" : "en-US";
       if (window.WNAndroidTTS && typeof window.WNAndroidTTS.speak === "function") {
         try {
-          window.WNAndroidTTS.speak(text, lang, 0.88);
+          window.WNAndroidTTS.speak(text, lang, 1.05);
           return true;
         } catch (e) {}
       }
