@@ -138,6 +138,15 @@
         return true;
       } catch (e) { return false; }
     },
+    prepare(word) {
+      const text = String(word || "").trim();
+      if (!this.enabled || !text || !/[a-z]/i.test(text)) return false;
+      const lang = this.accent === "en-GB" ? "en-GB" : "en-US";
+      if (window.WNAndroidTTS && typeof window.WNAndroidTTS.prepare === "function") {
+        try { window.WNAndroidTTS.prepare(text, lang, 1.05); return true; } catch (e) {}
+      }
+      return false;
+    },
     speak(word) {
       const text = String(word || "").trim();
       if (!this.enabled) return false;

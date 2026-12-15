@@ -58,24 +58,36 @@ if (fs.existsSync(mainActivityPath)) {
 
 const mainActivityJava = `package ${pkg};
 
+import android.media.AudioAttributes;
+import android.media.MediaPlayer;
 import android.os.Bundle;
 import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
 import android.speech.tts.Voice;
 import android.webkit.JavascriptInterface;
 import com.getcapacitor.BridgeActivity;
+import java.io.File;
 import java.util.Locale;
 import java.util.Set;
 
 public class MainActivity extends BridgeActivity implements TextToSpeech.OnInitListener {
     private final Object ttsLock = new Object();
     private TextToSpeech tts;
+    private MediaPlayer activePlayer;
     private boolean ttsReady = false;
     private String activeLang = "";
     private float activeRate = 0f;
     private long utterSeq = 0;
+
     private String pendingText = null;
     private String pendingLang = "en-US";
-    private float pendingRate = 1.0f;
+    private float pendingRate = 1.05f;
+
+    private String prepRequestKey = null;
+    private String prepUtteranceId = null;
+    private File prepTempFile = null;
+    private String readyKey = null;
+    private File readyFile = null;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -86,22 +98,29 @@ public class MainActivity extends BridgeActivity implements TextToSpeech.OnInitL
         }
     }
 
+    private String cacheKey(String text, String lang) {
+        String normLang = "en-GB".equalsIgnoreCase(lang) ? "en-GB" : "en-US";
+        return normLang + "|" + (text == null ? "" : text.trim().toLowerCase(Locale.ROOT));
+    }
+
     private void selectOfflineVoiceLocked(Locale locale) {
         if (tts == null) return;
         try {
             Set<Voice> voices = tts.getVoices();
             if (voices == null || voices.isEmpty()) return;
             Voice best = null;
+            int bestScore = Integer.MIN_VALUE;
             for (Voice v : voices) {
                 if (v == null || v.getLocale() == null) continue;
                 if (!locale.getLanguage().equalsIgnoreCase(v.getLocale().getLanguage())) continue;
-                boolean exactCountry = locale.getCountry().equalsIgnoreCase(v.getLocale().getCountry());
-                boolean offline = !v.isNetworkConnectionRequired();
-                if (offline && exactCountry) {
+                int score = 0;
+                if (!v.isNetworkConnectionRequired()) score += 1000;
+                if (locale.getCountry().equalsIgnoreCase(v.getLocale().getCountry())) score += 200;
+                score -= Math.min(500, Math.max(0, v.getLatency()));
+                if (score > bestScore) {
+                    bestScore = score;
                     best = v;
-                    break;
                 }
-                if (offline && best == null) best = v;
             }
             if (best != null) tts.setVoice(best);
         } catch (Exception ignored) {}
@@ -127,11 +146,75 @@ public class MainActivity extends BridgeActivity implements TextToSpeech.OnInitL
         }
     }
 
+    private void releasePlayerLocked() {
+        if (activePlayer != null) {
+            try {
+                if (activePlayer.isPlaying()) activePlayer.stop();
+            } catch (Exception ignored) {}
+            try {
+                activePlayer.release();
+            } catch (Exception ignored) {}
+            activePlayer = null;
+        }
+    }
+
+    private boolean playPreparedFileLocked(File file) {
+        if (file == null || !file.exists() || file.length() < 64) return false;
+        try {
+            releasePlayerLocked();
+            MediaPlayer mp = new MediaPlayer();
+            mp.setAudioAttributes(
+                new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            );
+            mp.setDataSource(file.getAbsolutePath());
+            mp.prepare();
+            mp.setOnCompletionListener(player -> {
+                synchronized (ttsLock) {
+                    if (activePlayer == player) activePlayer = null;
+                }
+                try { player.release(); } catch (Exception ignored) {}
+            });
+            mp.setOnErrorListener((player, what, extra) -> {
+                synchronized (ttsLock) {
+                    if (activePlayer == player) activePlayer = null;
+                }
+                try { player.release(); } catch (Exception ignored) {}
+                return true;
+            });
+            activePlayer = mp;
+            mp.start();
+            return true;
+        } catch (Exception ignored) {
+            releasePlayerLocked();
+            return false;
+        }
+    }
+
     @Override
     public void onInit(int status) {
         if (status == TextToSpeech.SUCCESS) {
             synchronized (ttsLock) {
                 ttsReady = true;
+                tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                    @Override public void onStart(String utteranceId) {}
+                    @Override public void onError(String utteranceId) {}
+                    @Override public void onDone(String utteranceId) {
+                        synchronized (ttsLock) {
+                            if (utteranceId != null && utteranceId.equals(prepUtteranceId) && prepTempFile != null && prepTempFile.exists()) {
+                                if (readyFile != null && !readyFile.equals(prepTempFile)) {
+                                    try { readyFile.delete(); } catch (Exception ignored) {}
+                                }
+                                readyKey = prepRequestKey;
+                                readyFile = prepTempFile;
+                                prepTempFile = null;
+                                prepUtteranceId = null;
+                            }
+                        }
+                    }
+                });
                 ensureLangAndRateLocked(pendingLang, pendingRate);
                 if (pendingText != null) {
                     String text = pendingText;
@@ -148,15 +231,42 @@ public class MainActivity extends BridgeActivity implements TextToSpeech.OnInitL
         }
     }
 
+    private void prepareInternalLocked(String text, String lang, float rate) {
+        if (tts == null || !ttsReady || text == null || text.trim().isEmpty()) return;
+        String key = cacheKey(text, lang);
+        if (key.equals(readyKey) && readyFile != null && readyFile.exists()) return;
+        if (key.equals(prepRequestKey) && prepUtteranceId != null) return;
+        ensureLangAndRateLocked(lang, rate);
+        try {
+            if (prepTempFile != null && prepTempFile.exists()) {
+                try { prepTempFile.delete(); } catch (Exception ignored) {}
+            }
+            File outFile = new File(getCacheDir(), "wn_tts_" + (++utterSeq) + ".wav");
+            String uttId = "wn_prep_" + utterSeq;
+            prepRequestKey = key;
+            prepUtteranceId = uttId;
+            prepTempFile = outFile;
+            tts.synthesizeToFile(text.trim(), null, outFile, uttId);
+        } catch (Exception ignored) {}
+    }
+
     private void speakInternalLocked(String text, String lang, float rate) {
         if (tts == null || !ttsReady || text == null || text.trim().isEmpty()) return;
+        String key = cacheKey(text, lang);
+        if (key.equals(readyKey) && playPreparedFileLocked(readyFile)) {
+            return;
+        }
+        releasePlayerLocked();
         ensureLangAndRateLocked(lang, rate);
-        tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "wn_word_" + (++utterSeq));
+        tts.speak(text.trim(), TextToSpeech.QUEUE_FLUSH, null, "wn_word_" + (++utterSeq));
     }
 
     @Override
     public void onDestroy() {
         synchronized (ttsLock) {
+            releasePlayerLocked();
+            if (readyFile != null) { try { readyFile.delete(); } catch (Exception ignored) {} readyFile = null; }
+            if (prepTempFile != null) { try { prepTempFile.delete(); } catch (Exception ignored) {} prepTempFile = null; }
             if (tts != null) {
                 tts.stop();
                 tts.shutdown();
@@ -169,12 +279,20 @@ public class MainActivity extends BridgeActivity implements TextToSpeech.OnInitL
 
     public class WordNinjaTtsBridge {
         @JavascriptInterface
+        public void prepare(String text, String lang, float rate) {
+            synchronized (ttsLock) {
+                if (!ttsReady) return;
+                prepareInternalLocked(text, lang, rate);
+            }
+        }
+
+        @JavascriptInterface
         public void speak(String text, String lang, float rate) {
             synchronized (ttsLock) {
                 if (!ttsReady) {
                     pendingText = text;
                     pendingLang = lang != null ? lang : "en-US";
-                    pendingRate = rate > 0f ? rate : 1.0f;
+                    pendingRate = rate > 0f ? rate : 1.05f;
                     return;
                 }
                 speakInternalLocked(text, lang, rate);
@@ -185,6 +303,7 @@ public class MainActivity extends BridgeActivity implements TextToSpeech.OnInitL
         public void stop() {
             synchronized (ttsLock) {
                 pendingText = null;
+                releasePlayerLocked();
                 if (tts != null) {
                     tts.stop();
                 }
@@ -196,4 +315,4 @@ public class MainActivity extends BridgeActivity implements TextToSpeech.OnInitL
 
 fs.mkdirSync(path.dirname(mainActivityPath), { recursive: true });
 fs.writeFileSync(mainActivityPath, mainActivityJava);
-console.log('Configured MainActivity landscape orientation and native Android TextToSpeech bridge.');
+console.log('Configured MainActivity landscape orientation and low-latency pre-synthesized Android TextToSpeech.');

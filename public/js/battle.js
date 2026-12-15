@@ -218,6 +218,7 @@
         entry = S.pickWord(S.poolFor(m.mid, phrase), this.recent);
       }
       this.entry = entry; this.recent.push(entry.id);
+      window.WNPronunciation?.prepare?.(entry.w);
       this.answers = [entry.w, ...(entry.alt || [])].map(norm);
       this.buf = ""; this.hints = 0; this.tries = 0; this.given = 0; this.wrongIdx = -1;
       this.tries = (DIFFICULTY[S.d.settings.diff] || DIFFICULTY.normal).tries;

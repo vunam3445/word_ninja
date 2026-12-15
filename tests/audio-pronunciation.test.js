@@ -33,4 +33,7 @@ test('Android WebView pronunciation uses native TextToSpeech bridge with TTS_SER
   assert.match(cfg, /android\.intent\.action\.TTS_SERVICE/);
   assert.match(cfg, /android\.speech\.tts\.TextToSpeech/);
   assert.match(cfg, /addJavascriptInterface\(new WordNinjaTtsBridge\(\), "WNAndroidTTS"\)/);
+  assert.match(cfg, /synthesizeToFile/);
+  assert.match(cfg, /MediaPlayer/);
+  assert.match(sound, /window\.WNAndroidTTS\.prepare/);
 });

@@ -9,7 +9,3 @@ reports/vocabulary-audit-*.json
 www/
 dist-exe/
 dist/
-
-www/
-dist-exe/
-dist/
